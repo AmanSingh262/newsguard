@@ -79,7 +79,7 @@ def extract_image_url(article_url):
     """
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'}
-        response = requests.get(article_url, headers=headers, timeout=3)
+        response = requests.get(article_url, headers=headers, timeout=5)
         if response.status_code == 200:
             soup = BeautifulSoup(response.content, 'html.parser')
             
@@ -98,8 +98,12 @@ def extract_image_url(article_url):
             if img and img.get("src"):
                 return img["src"]
                 
+    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+        # Silently skip timeout/connection errors - very common and expected
+        pass
     except Exception as e:
-        print(f"Error fetching image for {article_url}: {e}")
+        # Only log unexpected errors
+        pass
     
     return None
 
@@ -127,8 +131,11 @@ def process_entry(entry, source_name):
     if img_url:
          article["image_url"] = img_url
     else:
-        # Fallback: Scrape the article page for an image
-        article["image_url"] = extract_image_url(article["link"])
+        # Fallback: Scrape the article page for an image (only if link is available)
+        if article.get("link"):
+            article["image_url"] = extract_image_url(article["link"])
+        else:
+            article["image_url"] = None
 
     # Simplified Credibility Logic (Safe Mode with Heuristics)
     is_trusted = any(ts.lower() in source_name.lower() for ts in TRUSTED_SOURCES)

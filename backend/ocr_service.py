@@ -16,9 +16,13 @@ except ModuleNotFoundError:
         from detector import NewsDetector
     except ModuleNotFoundError:
          # Fallback if running script directly from root
-         import sys
-         sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-         from backend.detector import NewsDetector
+         try:
+             import sys
+             sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+             from backend.detector import NewsDetector
+         except:
+             print("Could not import NewsDetector")
+             NewsDetector = None
 
 # Initialize components
 if EASYOCR_AVAILABLE:
@@ -30,7 +34,7 @@ if EASYOCR_AVAILABLE:
 else:
     reader = None
 
-news_detector = NewsDetector()
+news_detector = NewsDetector() if NewsDetector is not None else None
 
 # Path to the fetched news database
 NEWS_DB_PATH = os.path.join(os.path.dirname(__file__), '../scripts/news_data.json')
@@ -77,10 +81,12 @@ def verify_from_image(image_path):
             break
             
     # 3. AI Detection
-    ai_analysis = news_detector.predict_article(extracted_text)
-    
-    # Determine overall status
-    is_fake_news = news_detector.is_fake(extracted_text)
+    if news_detector is not None:
+        ai_analysis = news_detector.predict_article(extracted_text)
+        is_fake_news = news_detector.is_fake(extracted_text)
+    else:
+        ai_analysis = {"error": "AI detection not available"}
+        is_fake_news = False
     
     return {
         "extracted_text": extracted_text,

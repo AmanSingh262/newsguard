@@ -2,11 +2,20 @@ try:
     from transformers import AutoTokenizer, AutoModelForSequenceClassification
     import torch
     import torch.nn.functional as F
+    import os
+    import google.generativeai as genai
 except (ImportError, OSError) as e:
     print(f"Warning: AI libraries not found or failed to load. AI features will be disabled. Error: {e}")
     torch = None
 
 import nltk
+from dotenv import load_dotenv
+
+# Load environment variables from the root .env.local file
+# content is in llm model/backend/detector.py, so root is ../../
+root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
+env_path = os.path.join(root_dir, ".env.local")
+load_dotenv(env_path)
 
 class NewsDetector:
     def __init__(self, model_name="elvis/fake-news-bert-detector"):
@@ -14,15 +23,28 @@ class NewsDetector:
             print("AI functionalities are disabled due to missing libraries.")
             return
 
-        print(f"Loading model: {model_name}...")
-        try:
-            self.tokenizer = AutoTokenizer.from_pretrained(model_name)
-            self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
-            self.model.eval() # Set to evaluation mode
-            print("Model loaded successfully.")
-        except Exception as e:
-            print(f"Error loading model: {e}")
-            self.model = None
+        self.google_api_key = os.getenv("GEMINI_API_KEY")
+        self.gemini_model = None
+        
+        if self.google_api_key:
+            try:
+                print("Initializing Gemini API...")
+                genai.configure(api_key=self.google_api_key)
+                self.gemini_model = genai.GenerativeModel('gemini-1.5-flash')
+                print("Gemini API initialized successfully.")
+            except Exception as e:
+                print(f"Failed to load Gemini: {e}")
+
+        if not self.gemini_model:
+            print(f"Loading local model: {model_name}...")
+            try:
+                self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+                self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
+                self.model.eval() # Set to evaluation mode
+                print("Model loaded successfully.")
+            except Exception as e:
+                print(f"Error loading model: {e}")
+                self.model = None
 
         # Ensure NLTK data is available
         try:
@@ -33,6 +55,32 @@ class NewsDetector:
             nltk.download('punkt_tab')
 
     def _predict_text(self, text):
+        if self.gemini_model:
+            try:
+                prompt = f"""
+                Analyze the credibility of the following news snippet. 
+                Classify it as 'REAL' or 'FAKE'. 
+                Provide a score between 0.0 and 1.0 (where 1.0 is highly credible).
+                
+                Snippet: "{text}"
+                
+                Return JSON format ONLY: {{"label": "REAL/FAKE", "confidence": float}}
+                """
+                response = self.gemini_model.generate_content(prompt)
+                import json
+                # Extract JSON from response (handling potential markdown)
+                content = response.text.replace('```json', '').replace('```', '').strip()
+                result = json.loads(content)
+                
+                return {
+                    "label": result.get("label", "UNKNOWN"),
+                    "confidence": result.get("confidence", 0.0),
+                    "scores": {"fake": 0 if result.get("label") == "REAL" else 1, "real": 1 if result.get("label") == "REAL" else 0}
+                }
+            except Exception as e:
+                print(f"Gemini API Error: {e}")
+                # Fallback to local
+        
         if torch is None or self.model is None:
              return { "label": "UNKNOWN", "confidence": 0.0, "scores": {"fake": 0, "real": 0} }
 
@@ -41,9 +89,6 @@ class NewsDetector:
             outputs = self.model(**inputs)
             probabilities = F.softmax(outputs.logits, dim=1)
             
-        # Assuming label 0 is Fake and label 1 is Real (Typical for these datasets, but varies. 
-        # For 'elvis/fake-news-bert-detector', usually label 0 is 'fake', 1 is 'real')
-        # We will retrieve the label map from config if possible, or assume.
         fake_score = probabilities[0][0].item()
         real_score = probabilities[0][1].item()
         
